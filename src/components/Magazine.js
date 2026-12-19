@@ -7,27 +7,24 @@ import {
 } from "@mui/material";
 import { PageFlip } from "page-flip";
 import StarryBackground from "../StarryBackground";
-import { getPdfDocument } from "../pdfLoader";
 
-const renderScale = 1.1;
+const PAGE_COUNT = 36;
+const BOOK_SIZE = { width: 595, height: 842 };
+const PAGES_BASE_URL = `${process.env.PUBLIC_URL || ""}/cipher-26`;
+
+const getPageUrl = (pageIndex) =>
+  `${PAGES_BASE_URL}/page-${String(pageIndex + 1).padStart(2, "0")}.webp`;
 
 const Magazine = () => {
   const bookRef = useRef(null);
   const pageFlipRef = useRef(null);
-  const pdfDocRef = useRef(null);
-  const renderedPagesRef = useRef(new Set());
-  const renderingPagesRef = useRef(new Set());
-  const [pageCount, setPageCount] = useState(0);
+  const loadedPagesRef = useRef(new Set());
+  const loadingPagesRef = useRef(new Set());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [bookSize, setBookSize] = useState({ width: 420, height: 594 });
 
-  const renderPage = useCallback(async (pageIndex) => {
-    if (
-      !pdfDocRef.current ||
-      renderedPagesRef.current.has(pageIndex) ||
-      !bookRef.current
-    ) {
+  const loadPage = useCallback((pageIndex) => {
+    if (loadedPagesRef.current.has(pageIndex) || !bookRef.current) {
       return;
     }
 
@@ -38,88 +35,87 @@ const Magazine = () => {
       return;
     }
 
-    const canvas = pageElement.querySelector("canvas");
+    const img = pageElement.querySelector("img");
     const placeholder = pageElement.querySelector("[data-role='placeholder']");
-    if (!canvas) {
+    if (!img || loadingPagesRef.current.has(pageIndex)) {
       return;
     }
 
-    if (renderingPagesRef.current.has(pageIndex)) {
+    const src = img.getAttribute("data-src");
+    if (!src) {
       return;
     }
 
-    renderingPagesRef.current.add(pageIndex);
+    loadingPagesRef.current.add(pageIndex);
 
-    try {
-      const pdfPage = await pdfDocRef.current.getPage(pageIndex + 1);
-      const viewport = pdfPage.getViewport({ scale: renderScale });
-      const context = canvas.getContext("2d");
-
-      if (!context) {
-        throw new Error("Canvas rendering is not available.");
-      }
-
-      canvas.width = Math.floor(viewport.width);
-      canvas.height = Math.floor(viewport.height);
-
-      await pdfPage.render({ canvasContext: context, viewport }).promise;
-      renderedPagesRef.current.add(pageIndex);
-
+    const handleLoad = () => {
+      loadingPagesRef.current.delete(pageIndex);
+      loadedPagesRef.current.add(pageIndex);
       if (placeholder) {
         placeholder.setAttribute("data-loaded", "true");
         placeholder.style.display = "none";
       }
-    } finally {
-      renderingPagesRef.current.delete(pageIndex);
+      img.style.opacity = "1";
+    };
+
+    const handleError = () => {
+      loadingPagesRef.current.delete(pageIndex);
+      img.removeAttribute("src");
+      if (placeholder) {
+        placeholder.textContent = `Failed to load page ${pageIndex + 1}.`;
+      }
+    };
+
+    img.addEventListener("load", handleLoad, { once: true });
+    img.addEventListener("error", handleError, { once: true });
+    img.src = src;
+
+    if (img.complete && img.naturalWidth > 0) {
+      img.removeEventListener("load", handleLoad);
+      img.removeEventListener("error", handleError);
+      handleLoad();
     }
   }, []);
 
-  const renderPageRange = useCallback(async (pageIndex) => {
-    // Load current page, 1 page before, and 3 pages ahead (to preload next 2 pages in double spread)
-    const indexes = [pageIndex - 1, pageIndex, pageIndex + 1, pageIndex + 2, pageIndex + 3].filter(
-      (index) => index >= 0 && index < pageCount
-    );
+  const loadPageRange = useCallback(
+    (pageIndex) => {
+      // Load previous page, current spread, and next spread ahead for smooth flipping
+      const indexes = [
+        pageIndex - 1,
+        pageIndex,
+        pageIndex + 1,
+        pageIndex + 2,
+        pageIndex + 3,
+      ].filter((index) => index >= 0 && index < PAGE_COUNT);
 
-    for (const index of indexes) {
-      await renderPage(index);
-    }
-  }, [pageCount, renderPage]);
+      indexes.forEach(loadPage);
+    },
+    [loadPage]
+  );
 
   useEffect(() => {
     let isCancelled = false;
 
-    const loadPdf = async () => {
+    const preloadCover = () => {
       setLoading(true);
       setError("");
 
-      try {
-        // Retrieve the pre-fetched PDF document structure from global cache
-        const pdf = await getPdfDocument();
-
-        if (isCancelled) return;
-
-        pdfDocRef.current = pdf;
-        setPageCount(pdf.numPages);
-
-        const firstPage = await pdf.getPage(1);
-        const viewport = firstPage.getViewport({ scale: renderScale });
-        setBookSize({
-          width: Math.round(viewport.width),
-          height: Math.round(viewport.height),
-        });
-      } catch (err) {
-        console.error("PDF load failed:", err);
-        if (!isCancelled) {
-          setError("Failed to load the magazine PDF.");
-        }
-      } finally {
+      const cover = new Image();
+      cover.onload = () => {
         if (!isCancelled) {
           setLoading(false);
         }
-      }
+      };
+      cover.onerror = () => {
+        if (!isCancelled) {
+          setError("Failed to load the magazine cover.");
+          setLoading(false);
+        }
+      };
+      cover.src = getPageUrl(0);
     };
 
-    loadPdf();
+    preloadCover();
 
     return () => {
       isCancelled = true;
@@ -127,11 +123,15 @@ const Magazine = () => {
   }, []);
 
   useEffect(() => {
-    if (!bookRef.current || pageCount === 0 || loading) {
+    if (!bookRef.current || loading || error) {
       return undefined;
     }
 
     const initHandle = requestAnimationFrame(() => {
+      if (!bookRef.current) {
+        return;
+      }
+
       const pageElements = Array.from(
         bookRef.current.querySelectorAll(".page")
       );
@@ -146,8 +146,8 @@ const Magazine = () => {
       }
 
       const pageFlip = new PageFlip(bookRef.current, {
-        width: bookSize.width,
-        height: bookSize.height,
+        width: BOOK_SIZE.width,
+        height: BOOK_SIZE.height,
         size: "stretch",
         minWidth: 250,
         maxWidth: 1400,
@@ -167,21 +167,19 @@ const Magazine = () => {
       });
 
       const handleInit = (event) => {
-        renderPageRange(event.data.page).catch((renderError) => {
-          console.error(renderError);
-        });
+        loadPageRange(event.data.page);
       };
 
       const handleFlip = (event) => {
-        renderPageRange(event.data).catch((renderError) => {
-          console.error(renderError);
-        });
+        loadPageRange(event.data);
       };
 
       pageFlip.on("init", handleInit);
       pageFlip.on("flip", handleFlip);
       pageFlip.loadFromHTML(pageElements);
       pageFlipRef.current = pageFlip;
+
+      loadPageRange(0);
     });
 
     return () => {
@@ -191,19 +189,11 @@ const Magazine = () => {
         pageFlipRef.current = null;
       }
     };
-  }, [pageCount, bookSize, loading, renderPageRange]);
-
-  useEffect(() => {
-    if (pageCount > 0) {
-      renderPageRange(0).catch((renderError) => {
-        console.error(renderError);
-      });
-    }
-  }, [pageCount, renderPageRange]);
+  }, [loading, error, loadPageRange]);
 
   const pages = useMemo(
-    () => Array.from({ length: pageCount }, (_, index) => index),
-    [pageCount]
+    () => Array.from({ length: PAGE_COUNT }, (_, index) => index),
+    []
   );
 
   return (
@@ -212,7 +202,7 @@ const Magazine = () => {
         position: "relative",
         minHeight: "100vh",
         overflow: "hidden",
-        backgroundColor: "#03030f", // Solid background matching the stars
+        backgroundColor: "#03030f",
         display: "flex",
         flexDirection: "column",
         justifyContent: "center",
@@ -230,7 +220,7 @@ const Magazine = () => {
           justifyContent: "center",
           alignItems: "center",
           width: "100%",
-          py: { xs: 8, md: 4 }, // Add minimal vertical spacing below navbar
+          py: { xs: 8, md: 4 },
         }}
       >
         {loading && (
@@ -253,7 +243,7 @@ const Magazine = () => {
             height: { xs: "65vh", md: "calc(100vh - 160px)" },
             maxHeight: { xs: "none", md: "850px" },
             mx: "auto",
-            display: loading || error || pageCount === 0 ? "none" : "block",
+            display: loading || error ? "none" : "block",
           }}
         >
           {pages.map((pageIndex) => (
@@ -284,9 +274,7 @@ const Magazine = () => {
                 sx={{
                   position: "absolute",
                   inset: 0,
-                  display: renderedPagesRef.current.has(pageIndex)
-                    ? "none"
-                    : "flex",
+                  display: "flex",
                   alignItems: "center",
                   justifyContent: "center",
                   color: "rgba(255,255,255,0.7)",
@@ -301,11 +289,20 @@ const Magazine = () => {
                 Loading page {pageIndex + 1}...
               </Box>
               <Box
-                component="canvas"
+                component="img"
+                data-src={getPageUrl(pageIndex)}
+                alt={`Cipher'26 magazine page ${pageIndex + 1}`}
+                decoding="async"
+                draggable={false}
                 sx={{
                   width: "100%",
                   height: "100%",
+                  objectFit: "contain",
                   display: "block",
+                  opacity: 0,
+                  transition: "opacity 0.2s ease",
+                  userSelect: "none",
+                  pointerEvents: "none",
                 }}
               />
             </Box>

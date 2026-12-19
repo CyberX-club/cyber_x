@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { BrowserRouter, Routes, Route } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Link, Navigate } from "react-router-dom";
 import { Box, Button, IconButton } from "@mui/material";
 import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
 
@@ -16,7 +16,6 @@ import Contact from "./components/Contact";
 import Events from "./components/Events";
 import Results from "./components/Results";
 import ScrollToTop from "./components/ScrollToTop";
-import { Navigate } from "react-router-dom";
 
 import { InterviewEntry } from "./InterviewEntry.js";
 import {
@@ -170,7 +169,8 @@ const MyRoutes = () => {
           CIPHER'26 IS OUT!
           <Button
             variant="text"
-            onClick={() => window.location.assign("/cipher-26")}
+            component={Link}
+            to="/cipher-26"
             sx={{
               color: "#ffffff",
               textDecoration: "underline",
