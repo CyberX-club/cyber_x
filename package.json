@@ -1,6 +1,9 @@
 {
   "name": "cyber_x",
   "version": "0.1.0",
+  "engines": {
+    "node": "24.x"
+  },
   "dependencies": {
     "@emotion/react": "^11.13.3",
     "@emotion/styled": "^11.13.0",
